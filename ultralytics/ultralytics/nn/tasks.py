@@ -11,7 +11,6 @@ import torch
 import torch.nn as nn
 
 from ultralytics.nn.autobackend import check_class_names
-from ultralytics.nn.modules.attention import CBAM
 
 from ultralytics.nn.modules import (
     AIFI,
@@ -56,6 +55,7 @@ from ultralytics.nn.modules import (
     ImagePoolingAttn,
     Index,
     LRPCHead,
+    SELayer,
     Pose,
     RepC3,
     RepConv,

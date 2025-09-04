@@ -1,61 +1,101 @@
 import torch
 import torch.nn as nn
 
-# -------------------
-# CBAM: Convolutional Block Attention Module
-# -------------------
+
+class SELayer(nn.Module):
+    """Squeeze-and-Excitation block with lazy channel initialization.
+
+    This implementation allows using SELayer in YAML without explicitly
+    passing the channel count. The internal layers are built on the first
+    forward pass using the observed channel dimension.
+    """
+
+    def __init__(self, channel: int = None, reduction: int = 16):
+        super().__init__()
+        self.reduction = reduction
+        self.avg_pool = nn.AdaptiveAvgPool2d(1)
+        self.channel = channel
+
+        # If channel is provided, build immediately; otherwise build lazily on first forward
+        if channel is not None:
+            self._build(channel)
+
+    def _build(self, channel: int) -> None:
+        reduced_channels = max(channel // self.reduction, 1)
+        self.fc = nn.Sequential(
+            nn.Conv2d(channel, reduced_channels, kernel_size=1, bias=False),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(reduced_channels, channel, kernel_size=1, bias=False),
+            nn.Sigmoid(),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        b, c, _, _ = x.size()
+        if not hasattr(self, "fc"):
+            self._build(c)
+        y = self.avg_pool(x)
+        y = self.fc(y)
+        return x * y
+
+
 class ChannelAttention(nn.Module):
-    def __init__(self, in_planes=None, ratio=16):
-        super(ChannelAttention, self).__init__()
-        self.ratio = ratio
+    def __init__(self, channels: int, reduction: int = 16):
+        super().__init__()
+        reduced_channels = max(channels // reduction, 1)
+        self.mlp = nn.Sequential(
+            nn.Conv2d(channels, reduced_channels, kernel_size=1, bias=False),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(reduced_channels, channels, kernel_size=1, bias=False),
+        )
         self.avg_pool = nn.AdaptiveAvgPool2d(1)
         self.max_pool = nn.AdaptiveMaxPool2d(1)
-        # Lazy initialization for channel-dependent layers
-        self.fc1 = None
-        self.relu1 = nn.ReLU()
-        self.fc2 = None
-        self.sigmoid = nn.Sigmoid()
+        self.activation = nn.Sigmoid()
 
-    def _maybe_build(self, c, device, dtype):
-        if self.fc1 is None or self.fc1.in_channels != c:
-            reduced = max(c // self.ratio, 1)
-            self.fc1 = nn.Conv2d(c, reduced, 1, bias=False).to(device=device, dtype=dtype)
-            self.fc2 = nn.Conv2d(reduced, c, 1, bias=False).to(device=device, dtype=dtype)
-
-    def forward(self, x):
-        c = x.shape[1]
-        self._maybe_build(c, x.device, x.dtype)
-        avg_out = self.fc2(self.relu1(self.fc1(self.avg_pool(x))))
-        max_out = self.fc2(self.relu1(self.fc1(self.max_pool(x))))
-        out = avg_out + max_out
-        return self.sigmoid(out)
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        avg_out = self.mlp(self.avg_pool(x))
+        max_out = self.mlp(self.max_pool(x))
+        scale = self.activation(avg_out + max_out)
+        return x * scale
 
 
 class SpatialAttention(nn.Module):
-    def __init__(self, kernel_size=7):
-        super(SpatialAttention, self).__init__()
-        assert kernel_size in (3, 7), "kernel size must be 3 or 7"
-        padding = 3 if kernel_size == 7 else 1
+    def __init__(self, kernel_size: int = 7):
+        super().__init__()
+        padding = (kernel_size - 1) // 2
+        self.conv = nn.Conv2d(2, 1, kernel_size=kernel_size, padding=padding, bias=False)
+        self.activation = nn.Sigmoid()
 
-        self.conv1 = nn.Conv2d(2, 1, kernel_size, padding=padding, bias=False)
-        self.sigmoid = nn.Sigmoid()
-
-    def forward(self, x):
-        avg_out = torch.mean(x, dim=1, keepdim=True)
-        max_out, _ = torch.max(x, dim=1, keepdim=True)
-        x = torch.cat([avg_out, max_out], dim=1)
-        x = self.conv1(x)
-        return self.sigmoid(x)
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        avg = torch.mean(x, dim=1, keepdim=True)
+        maxv, _ = torch.max(x, dim=1, keepdim=True)
+        x_cat = torch.cat([avg, maxv], dim=1)
+        scale = self.activation(self.conv(x_cat))
+        return x * scale
 
 
 class CBAM(nn.Module):
-    def __init__(self, in_planes=None, ratio=16, kernel_size=7):
-        super(CBAM, self).__init__()
-        # Make attention channel-dynamic to match scaled widths
-        self.ca = ChannelAttention(in_planes=None, ratio=ratio)
-        self.sa = SpatialAttention(kernel_size)
+    """Convolutional Block Attention Module (CBAM).
 
-    def forward(self, x):
-        out = x * self.ca(x)
-        out = out * self.sa(out)
-        return out
+    Implements channel and spatial attention sequentially. Supports lazy
+    initialization via inferring channel count on first forward if not provided.
+    """
+
+    def __init__(self, channels: int = None, reduction: int = 16, spatial_kernel: int = 7):
+        super().__init__()
+        self.channels = channels
+        self.reduction = reduction
+        self.spatial_kernel = spatial_kernel
+
+        if channels is not None:
+            self._build(channels)
+
+    def _build(self, channels: int) -> None:
+        self.ca = ChannelAttention(channels, self.reduction)
+        self.sa = SpatialAttention(self.spatial_kernel)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if not hasattr(self, "ca"):
+            self._build(x.size(1))
+        x = self.ca(x)
+        x = self.sa(x)
+        return x

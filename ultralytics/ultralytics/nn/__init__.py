@@ -1,5 +1,5 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
-
+from .modules.attention import SELayer
 from .tasks import (
     BaseModel,
     ClassificationModel,
@@ -26,4 +26,5 @@ __all__ = (
     "SegmentationModel",
     "ClassificationModel",
     "BaseModel",
+    "SELayer",
 )

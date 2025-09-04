@@ -76,6 +76,7 @@ from .conv import (
     RepConv,
     SpatialAttention,
 )
+from .attention import SELayer
 from .head import (
     OBB,
     Classify,
@@ -115,6 +116,7 @@ __all__ = (
     "ChannelAttention",
     "SpatialAttention",
     "CBAM",
+    "SELayer",
     "Concat",
     "TransformerLayer",
     "TransformerBlock",
