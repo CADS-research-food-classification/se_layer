@@ -1,0 +1,20 @@
+# Byte-compiled / cache files
+__pycache__/
+*.py[cod]
+
+# Virtual env
+.venv/
+venv/
+
+# OS files
+.DS_Store
+
+# Training outputs
+runs/
+
+# Caches
+*.cache
+
+# Checkpoints and weights
+*.pt
+*.onnx
