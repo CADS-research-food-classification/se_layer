@@ -61,8 +61,6 @@ from .block import (
     TorchVision,
 )
 from .conv import (
-    CBAM,
-    ChannelAttention,
     Concat,
     Conv,
     Conv2,
@@ -74,9 +72,8 @@ from .conv import (
     Index,
     LightConv,
     RepConv,
-    SpatialAttention,
 )
-from .attention import SELayer
+from .attention import SELayer, CBAM, ChannelAttention, SpatialAttention, CoordAttention
 from .head import (
     OBB,
     Classify,
@@ -116,6 +113,7 @@ __all__ = (
     "ChannelAttention",
     "SpatialAttention",
     "CBAM",
+    "CoordAttention",
     "SELayer",
     "Concat",
     "TransformerLayer",

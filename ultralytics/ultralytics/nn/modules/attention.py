@@ -99,3 +99,68 @@ class CBAM(nn.Module):
         x = self.ca(x)
         x = self.sa(x)
         return x
+
+
+class CoordAttention(nn.Module):
+    """Coordinate Attention Module.
+    
+    Embeds positional information into channel attention by factorizing 2D global pooling
+    into two 1D feature encoding processes. This allows the attention module to capture
+    long-range dependencies with precise positional information.
+    
+    Reference: https://arxiv.org/abs/2103.02907
+    """
+
+    def __init__(self, channels: int = None, reduction: int = 32):
+        super().__init__()
+        self.channels = channels
+        self.reduction = reduction
+        
+        if channels is not None:
+            self._build(channels)
+
+    def _build(self, channels: int) -> None:
+        self.pool_h = nn.AdaptiveAvgPool2d((None, 1))
+        self.pool_w = nn.AdaptiveAvgPool2d((1, None))
+        
+        mip = max(8, channels // self.reduction)
+        
+        self.conv1 = nn.Conv2d(channels, mip, kernel_size=1, stride=1, padding=0)
+        self.bn1 = nn.BatchNorm2d(mip)
+        self.act = nn.ReLU(inplace=True)
+        
+        self.conv_h = nn.Conv2d(mip, channels, kernel_size=1, stride=1, padding=0)
+        self.conv_w = nn.Conv2d(mip, channels, kernel_size=1, stride=1, padding=0)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if not hasattr(self, "pool_h"):
+            self._build(x.size(1))
+            
+        identity = x
+        
+        n, c, h, w = x.size()
+        
+        # Pool along width and height dimensions
+        x_h = self.pool_h(x)  # [N, C, H, 1]
+        x_w = self.pool_w(x).permute(0, 1, 3, 2)  # [N, C, W, 1]
+        
+        # Concatenate along spatial dimension
+        y = torch.cat([x_h, x_w], dim=2)  # [N, C, H+W, 1]
+        
+        # Apply convolution and activation
+        y = self.conv1(y)
+        y = self.bn1(y)
+        y = self.act(y)
+        
+        # Split back to height and width
+        x_h, x_w = torch.split(y, [h, w], dim=2)
+        x_w = x_w.permute(0, 1, 3, 2)  # [N, C, 1, W]
+        
+        # Generate attention weights
+        a_h = self.conv_h(x_h).sigmoid()  # [N, C, H, 1]
+        a_w = self.conv_w(x_w).sigmoid()  # [N, C, 1, W]
+        
+        # Apply attention
+        out = identity * a_h * a_w
+        
+        return out
